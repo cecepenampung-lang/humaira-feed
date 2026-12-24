@@ -3,6 +3,11 @@ name: Update Humaira RSS Feed
 on:
   schedule:
     - cron: "*/30 * * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - "tiktok_affiliate_links.json"
   workflow_dispatch:
     inputs:
       force:
