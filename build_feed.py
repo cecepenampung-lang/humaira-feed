@@ -65,7 +65,9 @@ STUDIO_POSTER_ENABLED = os.environ.get("STUDIO_POSTER_ENABLED", "true").lower() 
 STUDIO_VIDEO_ENABLED = os.environ.get("STUDIO_VIDEO_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 DAILY_TIP_ENABLED = os.environ.get("DAILY_TIP_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 
+AFFILIATE_MODE = os.environ.get("AFFILIATE_MODE", "shopee").strip().lower()
 SHOPEE_AFFILIATE_ID = os.environ.get("SHOPEE_AFFILIATE_ID", "11071210030")
+TELEGRAM_GROUP_LINK = os.environ.get("TELEGRAM_GROUP_LINK", "https://t.me/+qOrE17BZWodiOTA1")
 
 ROOT_DIR = Path(__file__).resolve().parent
 MEDIA_DIR = ROOT_DIR / "media"
@@ -94,6 +96,7 @@ PRICE_RE = re.compile(
 
 OLD_CTA_LINE = "Tulis MAU + warna/ukuran di komentar atau kirim pesan ke halaman untuk dibantu admin."
 TIKTOK_CTA_LINE = f"Cek keranjang kuning / Showcase di profil {TIKTOK_HANDLE}, atau tulis MAU + warna di komentar."
+SHOPEE_CTA_LINE = "Tulis MAU + warna/ukuran di komentar atau cek link Shopee di bawah untuk checkout cepat."
 
 ET.register_namespace("media", "http://search.yahoo.com/mrss/")
 ET.register_namespace("atom", "http://www.w3.org/2005/Atom")
@@ -194,6 +197,27 @@ def make_hashtag(title: str) -> str:
     return " ".join(dict.fromkeys(t for t in (product_tag, store_tag) if t and t != "#"))
 
 
+def build_shopee_affiliate_url(title: str, sub_prefix: str = "humairastore-rss") -> str:
+    import urllib.parse
+
+    aff_id = SHOPEE_AFFILIATE_ID.strip()
+    if not aff_id:
+        return ""
+    clean = re.sub(r"[—–-]\s*(?:mulai\s+)?Rp[\s\d.,]+.*$", "", title or "", flags=re.IGNORECASE)
+    clean = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]+", "", clean)
+    noise = {"by", "no", "brand", "ready", "stok", "stock", "mulai", "rp", "bismillah", "tips", "alasan", "cara", "hal", "ide", "warna", "yang", "bikin", "untuk", "dan", "di"}
+    words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", clean) if w.lower() not in noise and not w.isdigit()]
+    kw = " ".join(words[:4]).strip()
+    if not kw:
+        return ""
+    origin = "https://shopee.co.id/search?keyword=" + urllib.parse.quote(kw)
+    sub_id = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{sub_prefix}-{kw}")[:80].strip("_")
+    return (
+        f"https://s.shopee.co.id/an_redir?origin_link={urllib.parse.quote(origin, safe='')}"
+        f"&affiliate_id={urllib.parse.quote(aff_id, safe='')}&sub_id={urllib.parse.quote(sub_id, safe='')}"
+    )
+
+
 def format_tiktok_section(tiktok_url: str, link_type: str) -> str:
     if not tiktok_url:
         return ""
@@ -201,7 +225,13 @@ def format_tiktok_section(tiktok_url: str, link_type: str) -> str:
     return f"{label}\n{tiktok_url}"
 
 
-def build_caption(bundle: dict, tiktok_url: str, link_type: str) -> tuple[str, str]:
+def format_shopee_section(shopee_url: str) -> str:
+    if not shopee_url:
+        return ""
+    return f"🛍️ Cek di Shopee:\n{shopee_url}"
+
+
+def build_caption(bundle: dict, tiktok_url: str = "", link_type: str = "", shopee_url: str = "") -> tuple[str, str]:
     title = str(bundle.get("title") or "Koleksi Terbaru").strip()
     price = str(bundle.get("price") or "").strip()
     all_lines = []
@@ -253,12 +283,24 @@ def build_caption(bundle: dict, tiktok_url: str, link_type: str) -> tuple[str, s
     elif highlight_lines:
         sections.append("\n".join(highlight_lines[:2]))
 
-    sections.append(TIKTOK_CTA_LINE)
-    sections.append(make_hashtag(title))
-
-    tiktok_block = format_tiktok_section(tiktok_url, link_type)
-    if tiktok_block:
-        sections.append(tiktok_block)
+    if AFFILIATE_MODE == "shopee":
+        sections.append(SHOPEE_CTA_LINE)
+        sections.append(make_hashtag(title))
+        sp_url = shopee_url or build_shopee_affiliate_url(title)
+        sp_block = format_shopee_section(sp_url)
+        if sp_block:
+            sections.append(sp_block)
+        if TELEGRAM_GROUP_LINK.strip():
+            sections.append(
+                f"💬 Gabung grup Telegram {STORE_NAME} untuk info produk & bantuan CS:\n"
+                f"{TELEGRAM_GROUP_LINK.strip()}"
+            )
+    else:
+        sections.append(TIKTOK_CTA_LINE)
+        sections.append(make_hashtag(title))
+        tiktok_block = format_tiktok_section(tiktok_url, link_type)
+        if tiktok_block:
+            sections.append(tiktok_block)
 
     if ADMIN_WA.strip():
         sections.append(f"📲 Info & order WA Admin: {ADMIN_WA.strip()}")
@@ -267,13 +309,10 @@ def build_caption(bundle: dict, tiktok_url: str, link_type: str) -> tuple[str, s
 
 
 def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[str, str]]) -> bool:
-    if item.get("kind") == "tip":
-        return False
-
     old_desc = str(item.get("description") or "")
-    old_url = str(item.get("tiktok_url") or "")
+    old_shopee = str(item.get("shopee_url") or "")
+    old_tiktok = str(item.get("tiktok_url") or "")
     old_type = str(item.get("tiktok_link_type") or "")
-    had_shopee = "shopee_url" in item or "shopee" in old_desc.lower()
 
     paragraphs = [p.strip() for p in re.split(r"\n{2,}", old_desc.strip()) if p.strip()]
     cleaned: list[str] = []
@@ -285,12 +324,43 @@ def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[s
             continue
         if "gabung grup telegram" in pl or "t.me/" in pl:
             continue
-        if p == OLD_CTA_LINE:
-            cleaned.append(TIKTOK_CTA_LINE)
+        if p in (OLD_CTA_LINE, TIKTOK_CTA_LINE, SHOPEE_CTA_LINE):
+            cleaned.append(SHOPEE_CTA_LINE if AFFILIATE_MODE == "shopee" else TIKTOK_CTA_LINE)
             continue
-        if pl.startswith("📲 wa admin:") or pl.startswith("📲 info & order wa admin:"):
+        if "cek koleksi ready di showcase profil ya" in pl:
+            cleaned.append(
+                "Simpan & bagikan postingan ini biar nggak lupa! Cek koleksi ready di Shopee Humaira Store ya."
+                if AFFILIATE_MODE == "shopee"
+                else p
+            )
+            continue
+        if pl.startswith(("📲 wa admin:", "📲 info & order wa admin:", "📲 tanya stok / konsul warna wa admin:")):
             continue
         cleaned.append(p)
+
+    if AFFILIATE_MODE == "shopee":
+        shopee_url = build_shopee_affiliate_url(item.get("title", ""))
+        sp_block = format_shopee_section(shopee_url)
+        if sp_block:
+            cleaned.append(sp_block)
+        if TELEGRAM_GROUP_LINK.strip():
+            cleaned.append(
+                f"💬 Gabung grup Telegram {STORE_NAME} untuk info produk & bantuan CS:\n"
+                f"{TELEGRAM_GROUP_LINK.strip()}"
+            )
+        if ADMIN_WA.strip():
+            cleaned.append(f"📲 Info & order WA Admin: {ADMIN_WA.strip()}")
+        new_desc = "\n\n".join(cleaned).strip()
+        changed = (
+            new_desc != old_desc
+            or shopee_url != old_shopee
+            or bool(old_tiktok)
+        )
+        item["shopee_url"] = shopee_url
+        item.pop("tiktok_url", None)
+        item.pop("tiktok_link_type", None)
+        item["description"] = new_desc
+        return changed
 
     tiktok_url, link_type = resolve_tiktok_link(
         item.get("title", ""),
@@ -304,7 +374,12 @@ def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[s
         cleaned.append(f"📲 Info & order WA Admin: {ADMIN_WA.strip()}")
 
     new_desc = "\n\n".join(cleaned).strip()
-    changed = had_shopee or new_desc != old_desc or tiktok_url != old_url or link_type != old_type
+    changed = (
+        bool(old_shopee)
+        or new_desc != old_desc
+        or tiktok_url != old_tiktok
+        or link_type != old_type
+    )
 
     item.pop("shopee_url", None)
     item["description"] = new_desc
@@ -387,6 +462,12 @@ def render_studio_assets(
     Mengembalikan (image_bytes, video_bytes).
     """
     colors_summary = " • ".join(colors_list[:4])
+    is_shopee = AFFILIATE_MODE == "shopee"
+    poster_cta = "CEK SHOPEE / CHAT ADMIN" if is_shopee else "CEK KERANJANG KUNING / SHOWCASE"
+    handle = "" if is_shopee else TIKTOK_AT
+    checkout_bullet = "Checkout mudah via link Shopee" if is_shopee else "Checkout di keranjang kuning"
+    cta_btn = "CEK SHOPEE & CHAT ADMIN" if is_shopee else "FOLLOW & CEK SHOWCASE"
+
     if STUDIO_POSTER_ENABLED:
         cs.generate_product_poster(
             product_image_path=raw_image_path,
@@ -395,9 +476,9 @@ def render_studio_assets(
             colors_summary=colors_summary,
             out_path=out_img_path,
             store_name=STORE_NAME.upper(),
-            tiktok_handle=TIKTOK_AT,
+            tiktok_handle=handle,
             admin_wa=ADMIN_WA,
-            cta_text="CEK KERANJANG KUNING / SHOWCASE",
+            cta_text=poster_cta,
         )
     else:
         shutil.copy2(raw_image_path, out_img_path)
@@ -413,10 +494,10 @@ def render_studio_assets(
                 colors_list=colors_list,
                 out_mp4=out_video_path,
                 store_name=STORE_NAME.upper(),
-                tiktok_handle=TIKTOK_AT,
+                tiktok_handle=handle,
                 admin_wa=ADMIN_WA,
-                checkout_bullet="Checkout di keranjang kuning",
-                cta_button_text="FOLLOW & CEK SHOWCASE",
+                checkout_bullet=checkout_bullet,
+                cta_button_text=cta_btn,
             )
             video_bytes = out_video_path.stat().st_size if out_video_path.exists() else 0
         except Exception as exc:
@@ -473,16 +554,18 @@ def write_item_html(item: dict, site_base: str) -> None:
     desc_short = html.escape(item["description"].replace("\n", " ")[:240])
     img_url = html.escape(item["image_url"])
     page_url = html.escape(item["link"])
+    shopee_url = html.escape(item.get("shopee_url") or "")
     tiktok_url = html.escape(item.get("tiktok_url") or "")
     video_url = html.escape(item.get("video_url") or "")
     link_type = item.get("tiktok_link_type") or ""
     body_text = html.escape(item["description"]).replace("\n", "<br>\n")
-    btn_label = "🛒 Buka Produk di TikTok Shop" if link_type == "product" else "🛒 Cek Showcase TikTok"
-    tiktok_btn = (
-        f'<p><a class="btn" href="{tiktok_url}" rel="nofollow sponsored">{btn_label}</a></p>'
-        if tiktok_url
-        else ""
-    )
+    if AFFILIATE_MODE == "shopee" and shopee_url:
+        cta_btn = f'<p><a class="btn-shopee" href="{shopee_url}" rel="nofollow sponsored">🛍️ Cek Produk di Shopee</a></p>'
+    elif tiktok_url:
+        btn_label = "🛒 Buka Produk di TikTok Shop" if link_type == "product" else "🛒 Cek Showcase TikTok"
+        cta_btn = f'<p><a class="btn" href="{tiktok_url}" rel="nofollow sponsored">{btn_label}</a></p>'
+    else:
+        cta_btn = ""
     video_block = (
         f'<div class="vid-wrap">'
         f'<video controls playsinline preload="metadata" poster="{img_url}" src="{video_url}"></video>'
@@ -512,6 +595,7 @@ def write_item_html(item: dict, site_base: str) -> None:
     .card{{background:#fff;border-radius:18px;padding:18px;box-shadow:0 4px 16px rgba(59,36,39,.08)}}
     img,video{{width:100%;border-radius:14px;display:block;margin-bottom:14px;background:#f7e9e6}}
     .btn{{display:inline-block;background:#111;color:#fff;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:600;border-left:4px solid #fe2c55}}
+    .btn-shopee{{display:inline-block;background:#ee4d2d;color:#fff;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:600}}
     .btn-dl{{display:inline-block;background:#b55b6e;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px}}
     .vid-wrap{{margin:14px 0}}
     .back{{color:#76565a;font-size:14px}}
@@ -521,7 +605,7 @@ def write_item_html(item: dict, site_base: str) -> None:
   <div class="card">
     <img src="{img_url}" alt="{title_esc}">
     <h1>{title_esc}</h1>
-    {tiktok_btn}
+    {cta_btn}
     {video_block}
     <p>{body_text}</p>
     <p class="back"><a href="{html.escape(site_base)}/">← Kembali ke Katalog</a> · <a href="{html.escape(site_base)}/feed.xml">RSS Feed</a></p>
@@ -582,8 +666,9 @@ def write_rss_xml(items: list[dict], site_base: str) -> None:
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = f"{STORE_NAME} — Katalog TikTok"
     ET.SubElement(channel, "link").text = site_base + "/"
+    aff_label = "Shopee Affiliate" if AFFILIATE_MODE == "shopee" else "TikTok Affiliate"
     ET.SubElement(channel, "description").text = (
-        f"Feed katalog & konten original {STORE_NAME} khusus TikTok (poster 9:16, video promo MP4, kartu tips & link TikTok Affiliate)."
+        f"Feed katalog & konten original {STORE_NAME} (poster 9:16, video promo MP4, kartu tips & link {aff_label})."
     )
     ET.SubElement(channel, "language").text = "id"
     ET.SubElement(channel, "lastBuildDate").text = format_datetime(datetime.now(timezone.utc))
@@ -630,32 +715,16 @@ def write_rss_xml(items: list[dict], site_base: str) -> None:
 
 
 def _build_cs_shopee_url(title: str) -> str:
-    import urllib.parse
-
-    aff_id = SHOPEE_AFFILIATE_ID.strip()
-    if not aff_id:
-        return ""
-    clean = re.sub(r"[—–-]\s*(?:mulai\s+)?Rp[\s\d.,]+.*$", "", title or "", flags=re.IGNORECASE)
-    noise = {"by", "no", "brand", "ready", "stok", "stock", "mulai", "rp", "bismillah"}
-    words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", clean) if w.lower() not in noise and not w.isdigit()]
-    kw = " ".join(words[:4]).strip()
-    if not kw:
-        return ""
-    origin = "https://shopee.co.id/search?keyword=" + urllib.parse.quote(kw)
-    sub_id = re.sub(r"[^A-Za-z0-9_-]+", "_", f"humairastore-cs-{kw}")[:80].strip("_")
-    return (
-        f"https://s.shopee.co.id/an_redir?origin_link={urllib.parse.quote(origin, safe='')}"
-        f"&affiliate_id={urllib.parse.quote(aff_id, safe='')}&sub_id={urllib.parse.quote(sub_id, safe='')}"
-    )
+    return build_shopee_affiliate_url(title, sub_prefix="humairastore-cs")
 
 
 def write_catalog_json(items: list[dict], tiktok_config: tuple[str, dict[str, str]]) -> None:
     """
     Tulis catalog.json publik khusus bot CS Telegram (Make.com -> Admin HS)
-    supaya bot bisa langsung mencari & mengirim FOTO + VIDEO + harga + stok + link produk.
-    (feed.xml tetap 100% bebas link Shopee untuk TikTok!)
+    supaya bot bisa langsung mencari & mengirim FOTO + VIDEO + harga + stok + link Shopee Affiliate.
     """
     default_showcase, _ = tiktok_config
+    is_shopee = AFFILIATE_MODE == "shopee"
     products: list[dict] = []
     for it in items:
         if it.get("kind") == "tip":
@@ -670,6 +739,8 @@ def write_catalog_json(items: list[dict], tiktok_config: tuple[str, dict[str, st
             for ln in str(it.get("description") or "").splitlines()
             if ln.strip().startswith("• ")
         ]
+        sp_url = _build_cs_shopee_url(title)
+        tt_url = "" if is_shopee else str(it.get("tiktok_url") or "")
         products.append(
             {
                 "id": it["id"],
@@ -682,13 +753,13 @@ def write_catalog_json(items: list[dict], tiktok_config: tuple[str, dict[str, st
                 "image_url": it.get("image_url", ""),
                 "video_url": it.get("video_url", ""),
                 "page_url": it.get("link", ""),
-                "tiktok_url": it.get("tiktok_url", ""),
-                "shopee_url": _build_cs_shopee_url(title),
+                "shopee_url": sp_url,
+                "tiktok_url": tt_url,
                 "caption": (
                     f"{title}\n"
                     + (f"Warna/stok: {', '.join(s.lstrip('• ').strip() for s in stock_lines[:6])}\n" if stock_lines else "")
-                    + (f"🛒 Shopee: {_build_cs_shopee_url(title)}\n" if SHOPEE_AFFILIATE_ID.strip() else "")
-                    + (f"🎵 TikTok Shop: {it.get('tiktok_url')}\n" if it.get("tiktok_url") else "")
+                    + (f"🛍️ Cek di Shopee: {sp_url}\n" if sp_url else "")
+                    + (f"🎵 TikTok Shop: {tt_url}\n" if tt_url else "")
                     + (f"📲 WA Admin: {ADMIN_WA}" if ADMIN_WA.strip() else "")
                 ).strip(),
                 "published_at": it.get("published_at", ""),
@@ -697,8 +768,10 @@ def write_catalog_json(items: list[dict], tiktok_config: tuple[str, dict[str, st
 
     payload = {
         "store_name": STORE_NAME,
+        "affiliate_mode": AFFILIATE_MODE,
+        "shopee_affiliate_id": SHOPEE_AFFILIATE_ID,
         "admin_wa": ADMIN_WA,
-        "tiktok_showcase_url": default_showcase,
+        "tiktok_showcase_url": "" if is_shopee else default_showcase,
         "total_products": len(products),
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "products": products,
@@ -789,17 +862,36 @@ def maybe_add_daily_tip(
         store_name=STORE_NAME.upper(),
     )
     img_bytes = out_img.stat().st_size
-    tiktok_url, link_type = resolve_tiktok_link(tip_data["headline"], item_id, tiktok_config=tiktok_config)
     bullet_text = "\n".join(f"{i}. {h} — {d}" for i, (h, d) in enumerate(tip_data["tips"], start=1))
-    sections = [
-        f"💡 {tip_data['headline']}",
-        bullet_text,
-        "Simpan & bagikan postingan ini biar nggak lupa! Cek koleksi ready di Showcase profil ya.",
-        f"#TipsMuslimah #TipsFashion #{re.sub(r'[^A-Za-z0-9]+', '', STORE_NAME)}",
-    ]
-    tb = format_tiktok_section(tiktok_url, link_type)
-    if tb:
-        sections.append(tb)
+    if AFFILIATE_MODE == "shopee":
+        shopee_url = build_shopee_affiliate_url(tip_data["headline"])
+        sections = [
+            f"💡 {tip_data['headline']}",
+            bullet_text,
+            "Simpan & bagikan postingan ini biar nggak lupa! Cek koleksi ready di Shopee Humaira Store ya.",
+            f"#TipsMuslimah #TipsFashion #{re.sub(r'[^A-Za-z0-9]+', '', STORE_NAME)}",
+        ]
+        sb = format_shopee_section(shopee_url)
+        if sb:
+            sections.append(sb)
+        if TELEGRAM_GROUP_LINK.strip():
+            sections.append(
+                f"💬 Gabung grup Telegram {STORE_NAME} untuk info produk & bantuan CS:\n"
+                f"{TELEGRAM_GROUP_LINK.strip()}"
+            )
+        tiktok_url, link_type = "", ""
+    else:
+        shopee_url = ""
+        tiktok_url, link_type = resolve_tiktok_link(tip_data["headline"], item_id, tiktok_config=tiktok_config)
+        sections = [
+            f"💡 {tip_data['headline']}",
+            bullet_text,
+            "Simpan & bagikan postingan ini biar nggak lupa! Cek koleksi ready di Showcase profil ya.",
+            f"#TipsMuslimah #TipsFashion #{re.sub(r'[^A-Za-z0-9]+', '', STORE_NAME)}",
+        ]
+        tb = format_tiktok_section(tiktok_url, link_type)
+        if tb:
+            sections.append(tb)
     if ADMIN_WA.strip():
         sections.append(f"📲 Tanya stok / konsul warna WA Admin: {ADMIN_WA.strip()}")
 
@@ -815,10 +907,13 @@ def maybe_add_daily_tip(
         "image_bytes": img_bytes,
         "video_url": "",
         "video_bytes": 0,
-        "tiktok_url": tiktok_url,
-        "tiktok_link_type": link_type,
+        "shopee_url": shopee_url,
         "published_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if AFFILIATE_MODE != "shopee":
+        item.pop("shopee_url", None)
+        item["tiktok_url"] = tiktok_url
+        item["tiktok_link_type"] = link_type
     items.insert(0, item)
     state["last_tip_date"] = today_wita
     print(f"  [TIP] Membuat kartu edukasi harian: {tip_data['headline']} ({img_bytes} bytes)")
@@ -849,7 +944,7 @@ def main() -> int:
         if refresh_item_caption_for_tiktok(it, tiktok_config):
             refreshed_count += 1
     if refreshed_count:
-        print(f"[TIKTOK] Memperbarui {refreshed_count} item sesuai tiktok_affiliate_links.json.")
+        print(f"[AFFILIATE] Memperbarui {refreshed_count} item ke mode {AFFILIATE_MODE}.")
 
     # Upgrade beberapa item lama (belum studio_rendered) menjadi Poster 9:16 + Video MP4
     upgraded_count = 0
@@ -914,8 +1009,13 @@ def main() -> int:
                 continue
 
             item_id = slug_id(slug)
-            tiktok_url, link_type = resolve_tiktok_link(bundle.get("title", ""), slug, tiktok_config=tiktok_config)
-            headline, description = build_caption(bundle, tiktok_url, link_type)
+            if AFFILIATE_MODE == "shopee":
+                shopee_url = build_shopee_affiliate_url(bundle.get("title", ""))
+                tiktok_url, link_type = "", ""
+            else:
+                shopee_url = ""
+                tiktok_url, link_type = resolve_tiktok_link(bundle.get("title", ""), slug, tiktok_config=tiktok_config)
+            headline, description = build_caption(bundle, tiktok_url, link_type, shopee_url=shopee_url)
             colors_list = cs.extract_color_names(description)
             size, vid_bytes = download_and_render_product(
                 photo_urls=bundle["photos"],
@@ -942,10 +1042,13 @@ def main() -> int:
                 "image_bytes": size,
                 "video_url": f"{media_base}/videos/{item_id}.mp4" if vid_bytes > 0 else "",
                 "video_bytes": vid_bytes,
-                "tiktok_url": tiktok_url,
-                "tiktok_link_type": link_type,
+                "shopee_url": shopee_url,
                 "published_at": pub_time,
             }
+            if AFFILIATE_MODE != "shopee":
+                item.pop("shopee_url", None)
+                item["tiktok_url"] = tiktok_url
+                item["tiktok_link_type"] = link_type
             items.insert(0, item)
             added += 1
             print(f"  [ADD] {headline} | poster={size}B | video={vid_bytes}B")
@@ -967,8 +1070,13 @@ def main() -> int:
             seen_slugs.append(slug)
             seen_set.add(slug)
             item_id = slug_id(slug)
-            tiktok_url, link_type = resolve_tiktok_link(bundle.get("title", ""), slug, tiktok_config=tiktok_config)
-            headline, description = build_caption(bundle, tiktok_url, link_type)
+            if AFFILIATE_MODE == "shopee":
+                shopee_url = build_shopee_affiliate_url(bundle.get("title", ""))
+                tiktok_url, link_type = "", ""
+            else:
+                shopee_url = ""
+                tiktok_url, link_type = resolve_tiktok_link(bundle.get("title", ""), slug, tiktok_config=tiktok_config)
+            headline, description = build_caption(bundle, tiktok_url, link_type, shopee_url=shopee_url)
             colors_list = cs.extract_color_names(description)
             size, vid_bytes = download_and_render_product(
                 photo_urls=bundle["photos"],
@@ -981,7 +1089,7 @@ def main() -> int:
             if size <= 0:
                 continue
             pub_time = (now_utc - timedelta(seconds=added)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            items.insert(0, {
+            item = {
                 "id": item_id,
                 "guid": f"humaira-web-{slug}",
                 "kind": "product",
@@ -993,10 +1101,14 @@ def main() -> int:
                 "image_bytes": size,
                 "video_url": f"{media_base}/videos/{item_id}.mp4" if vid_bytes > 0 else "",
                 "video_bytes": vid_bytes,
-                "tiktok_url": tiktok_url,
-                "tiktok_link_type": link_type,
+                "shopee_url": shopee_url,
                 "published_at": pub_time,
-            })
+            }
+            if AFFILIATE_MODE != "shopee":
+                item.pop("shopee_url", None)
+                item["tiktok_url"] = tiktok_url
+                item["tiktok_link_type"] = link_type
+            items.insert(0, item)
             added += 1
             print(f"  [ADD SLUG] {headline} | poster={size}B | video={vid_bytes}B")
 

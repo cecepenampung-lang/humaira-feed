@@ -40,6 +40,8 @@ jobs:
       - name: Build RSS feed, posters, tips, and promo videos
         env:
           FORCE_RUN: ${{ inputs.force || 'false' }}
+          AFFILIATE_MODE: "shopee"
+          SHOPEE_AFFILIATE_ID: "11071210030"
           STUDIO_POSTER_ENABLED: "true"
           STUDIO_VIDEO_ENABLED: "true"
           DAILY_TIP_ENABLED: "true"

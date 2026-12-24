@@ -1,24 +1,14 @@
-# Humaira Store — Public TikTok RSS Feed
+# Humaira Store — Public RSS Feed & Content Studio
 
-Repo publik khusus untuk menampung **RSS 2.0 Feed**, **gambar kolase produk**, dan **halaman Open Graph** bagi otomasi **Publer → TikTok (`HUMAIRA STORE06`)**.
+Repo publik untuk **RSS 2.0 Feed**, **`catalog.json`**, **poster 9:16**, **kartu tips 4:5**, dan **video promo MP4** Humaira Store.
 
-> **Keamanan:** Repo ini **tidak berisi token, `.env`, webhook, atau ID grup privat**. Seluruh pipeline Telegram/Make.com + Shopee Affiliate tetap berjalan terpisah di repo privat `katalog-sync`.
+> **Keamanan:** Repo ini **tidak berisi token, `.env`, webhook, atau ID grup privat**. Pipeline privat `katalog-sync` (Telegram → Make.com → FB/IG/Threads) berjalan terpisah.
 
-## URL RSS (Publer)
-- GitHub Pages (disarankan, MIME `application/xml` + `og:image`): `https://cecepenampung-lang.github.io/humaira-feed/feed.xml`
-- Raw GitHub (alternatif): `https://raw.githubusercontent.com/cecepenampung-lang/humaira-feed/main/feed.xml`
+## URL Publik
+- **RSS Feed (Publer):** `https://cecepenampung-lang.github.io/humaira-feed/feed.xml`
+- **Catalog JSON (Bot CS Telegram):** `https://cecepenampung-lang.github.io/humaira-feed/catalog.json`
+- **Katalog Visual:** `https://cecepenampung-lang.github.io/humaira-feed/`
 
-## Mengatur Link Affiliate TikTok (`tiktok_affiliate_links.json`)
-Edit file `tiktok_affiliate_links.json` langsung dari GitHub:
-```json
-{
-  "default_showcase_url": "https://vt.tiktok.com/...",
-  "products": {
-    "alunaya mukena": "https://vt.tiktok.com/...",
-    "fareeha mukena": "https://vt.tiktok.com/..."
-  }
-}
-```
-- Jika nama produk cocok dengan kata kunci di `products`, link produk Affiliate TikTok tersebut otomatis dipakai di caption & halaman produk.
-- Jika belum ada link produk spesifik, sistem otomatis memakai `default_showcase_url`.
-- **Tidak ada link Shopee** di feed ini agar jangkauan TikTok FYP tetap aman.
+## Mode Affiliate
+- Saat ini aktif: **`AFFILIATE_MODE=shopee`** menggunakan **Shopee Affiliate ID `11071210030`** (`s.shopee.co.id/an_redir` dinamis per produk).
+- File `tiktok_affiliate_links.json` tetap disimpan sebagai cadangan bila suatu saat ingin beralih kembali (`AFFILIATE_MODE=tiktok`).
