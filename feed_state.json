@@ -8,9 +8,43 @@
     "lea-dress-by-faniahijab-154907",
     "anabia-home-dress-by-naymahijab-y8fhp",
     "alunaya-mukena-by-naymahijab-e9n8n",
-    "marwa-bergo-by-naymahijab-8swon"
+    "marwa-bergo-by-naymahijab-8swon",
+    "lilie-kulot-by-naymahijab-111904",
+    "hanara-home-dress-by-naymahijab-xk6wh"
   ],
   "items": [
+    {
+      "id": "lilie-kulot-by-naymahijab-111904",
+      "guid": "humaira-web-lilie-kulot-by-naymahijab-111904",
+      "kind": "product",
+      "studio_rendered": true,
+      "title": "LILIE KULOT BY NAYMAHIJAB — Rp 100.000 💗",
+      "description": "LILIE KULOT BY NAYMAHIJAB — Rp 100.000 💗\n\nStok warna:\n• Kulot Bundling: 16 pcs\n\nCek keranjang kuning / Showcase di profil HUMAIRA STORE06, atau tulis MAU + warna di komentar.\n\n#LilieKulot #HumairaStore\n\n🛒 Cek Showcase TikTok:\nhttps://vt.tokopedia.com/t/ZS9a3cHbCcjtd-im1Ut/\n\n📲 Info & order WA Admin: 081342625488",
+      "link": "https://cecepenampung-lang.github.io/humaira-feed/items/lilie-kulot-by-naymahijab-111904.html",
+      "image_url": "https://cecepenampung-lang.github.io/humaira-feed/media/lilie-kulot-by-naymahijab-111904.jpg",
+      "image_bytes": 236400,
+      "video_url": "https://cecepenampung-lang.github.io/humaira-feed/videos/lilie-kulot-by-naymahijab-111904.mp4",
+      "video_bytes": 1571728,
+      "tiktok_url": "https://vt.tokopedia.com/t/ZS9a3cHbCcjtd-im1Ut/",
+      "tiktok_link_type": "showcase",
+      "published_at": "2026-12-24T10:52:49Z"
+    },
+    {
+      "id": "hanara-home-dress-by-naymahijab-xk6wh",
+      "guid": "humaira-web-hanara-home-dress-by-naymahijab-xk6wh",
+      "kind": "product",
+      "studio_rendered": true,
+      "title": "HANARA HOME DRESS BY NAYMAHIJAB — Rp 120.000 💗",
+      "description": "HANARA HOME DRESS BY NAYMAHIJAB — Rp 120.000 💗\n\nStok warna:\n• Navy: 14 pcs\n\nCek keranjang kuning / Showcase di profil HUMAIRA STORE06, atau tulis MAU + warna di komentar.\n\n#HomeDress #HumairaStore\n\n🛒 Cek Showcase TikTok:\nhttps://vt.tokopedia.com/t/ZS9a3cHbCcjtd-im1Ut/\n\n📲 Info & order WA Admin: 081342625488",
+      "link": "https://cecepenampung-lang.github.io/humaira-feed/items/hanara-home-dress-by-naymahijab-xk6wh.html",
+      "image_url": "https://cecepenampung-lang.github.io/humaira-feed/media/hanara-home-dress-by-naymahijab-xk6wh.jpg",
+      "image_bytes": 333819,
+      "video_url": "https://cecepenampung-lang.github.io/humaira-feed/videos/hanara-home-dress-by-naymahijab-xk6wh.mp4",
+      "video_bytes": 1878051,
+      "tiktok_url": "https://vt.tokopedia.com/t/ZS9a3cHbCcjtd-im1Ut/",
+      "tiktok_link_type": "showcase",
+      "published_at": "2026-12-24T10:52:48Z"
+    },
     {
       "id": "tips-2026-12-24-tampil-rapi-dirumah",
       "guid": "humaira-tip-2026-12-24",
@@ -146,7 +180,7 @@
     }
   ],
   "daily_date": "2026-12-24",
-  "daily_count": 9,
-  "updated_at": "2026-12-24T08:58:15Z",
+  "daily_count": 11,
+  "updated_at": "2026-12-24T10:52:49Z",
   "last_tip_date": "2026-12-24"
 }

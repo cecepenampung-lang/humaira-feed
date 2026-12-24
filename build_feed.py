@@ -65,11 +65,14 @@ STUDIO_POSTER_ENABLED = os.environ.get("STUDIO_POSTER_ENABLED", "true").lower() 
 STUDIO_VIDEO_ENABLED = os.environ.get("STUDIO_VIDEO_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 DAILY_TIP_ENABLED = os.environ.get("DAILY_TIP_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 
+SHOPEE_AFFILIATE_ID = os.environ.get("SHOPEE_AFFILIATE_ID", "11071210030")
+
 ROOT_DIR = Path(__file__).resolve().parent
 MEDIA_DIR = ROOT_DIR / "media"
 VIDEOS_DIR = ROOT_DIR / "videos"
 ITEMS_DIR = ROOT_DIR / "items"
 FEED_FILE = ROOT_DIR / "feed.xml"
+CATALOG_FILE = ROOT_DIR / "catalog.json"
 STATE_FILE = ROOT_DIR / "feed_state.json"
 TIKTOK_MAP_FILE = ROOT_DIR / "tiktok_affiliate_links.json"
 
@@ -626,6 +629,83 @@ def write_rss_xml(items: list[dict], site_base: str) -> None:
     FEED_FILE.write_bytes(xml_bytes)
 
 
+def _build_cs_shopee_url(title: str) -> str:
+    import urllib.parse
+
+    aff_id = SHOPEE_AFFILIATE_ID.strip()
+    if not aff_id:
+        return ""
+    clean = re.sub(r"[—–-]\s*(?:mulai\s+)?Rp[\s\d.,]+.*$", "", title or "", flags=re.IGNORECASE)
+    noise = {"by", "no", "brand", "ready", "stok", "stock", "mulai", "rp", "bismillah"}
+    words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", clean) if w.lower() not in noise and not w.isdigit()]
+    kw = " ".join(words[:4]).strip()
+    if not kw:
+        return ""
+    origin = "https://shopee.co.id/search?keyword=" + urllib.parse.quote(kw)
+    sub_id = re.sub(r"[^A-Za-z0-9_-]+", "_", f"humairastore-cs-{kw}")[:80].strip("_")
+    return (
+        f"https://s.shopee.co.id/an_redir?origin_link={urllib.parse.quote(origin, safe='')}"
+        f"&affiliate_id={urllib.parse.quote(aff_id, safe='')}&sub_id={urllib.parse.quote(sub_id, safe='')}"
+    )
+
+
+def write_catalog_json(items: list[dict], tiktok_config: tuple[str, dict[str, str]]) -> None:
+    """
+    Tulis catalog.json publik khusus bot CS Telegram (Make.com -> Admin HS)
+    supaya bot bisa langsung mencari & mengirim FOTO + VIDEO + harga + stok + link produk.
+    (feed.xml tetap 100% bebas link Shopee untuk TikTok!)
+    """
+    default_showcase, _ = tiktok_config
+    products: list[dict] = []
+    for it in items:
+        if it.get("kind") == "tip":
+            continue
+        title = str(it.get("title") or "").strip()
+        clean_title = re.sub(r"[—–-]\s*(?:mulai\s+)?Rp[\s\d.,]+.*$", "", title, flags=re.IGNORECASE)
+        clean_title = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]+", "", clean_title).strip()
+        kw_tokens = list(dict.fromkeys(w.lower() for w in re.findall(r"[A-Za-z0-9]+", clean_title) if len(w) >= 2))
+        colors = cs.extract_color_names(it.get("description", ""), limit=8)
+        stock_lines = [
+            ln.strip()
+            for ln in str(it.get("description") or "").splitlines()
+            if ln.strip().startswith("• ")
+        ]
+        products.append(
+            {
+                "id": it["id"],
+                "title": clean_title,
+                "headline": title,
+                "keywords": " ".join(kw_tokens),
+                "price": extract_price_from_title(title),
+                "colors": colors,
+                "stock_summary": ", ".join(s.lstrip("• ").strip() for s in stock_lines[:8]),
+                "image_url": it.get("image_url", ""),
+                "video_url": it.get("video_url", ""),
+                "page_url": it.get("link", ""),
+                "tiktok_url": it.get("tiktok_url", ""),
+                "shopee_url": _build_cs_shopee_url(title),
+                "caption": (
+                    f"{title}\n"
+                    + (f"Warna/stok: {', '.join(s.lstrip('• ').strip() for s in stock_lines[:6])}\n" if stock_lines else "")
+                    + (f"🛒 Shopee: {_build_cs_shopee_url(title)}\n" if SHOPEE_AFFILIATE_ID.strip() else "")
+                    + (f"🎵 TikTok Shop: {it.get('tiktok_url')}\n" if it.get("tiktok_url") else "")
+                    + (f"📲 WA Admin: {ADMIN_WA}" if ADMIN_WA.strip() else "")
+                ).strip(),
+                "published_at": it.get("published_at", ""),
+            }
+        )
+
+    payload = {
+        "store_name": STORE_NAME,
+        "admin_wa": ADMIN_WA,
+        "tiktok_showcase_url": default_showcase,
+        "total_products": len(products),
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "products": products,
+    }
+    CATALOG_FILE.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def parse_active_hours(spec: str) -> tuple[int, int] | None:
     m = re.match(r"^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$", spec or "")
     if not m:
@@ -750,6 +830,7 @@ def main() -> int:
     parser.add_argument("--force", action="store_true", help="Lewati batas jam aktif/kuota harian")
     parser.add_argument("--refresh-only", action="store_true", help="Perbarui caption & HTML tanpa scrape baru")
     parser.add_argument("--upgrade-existing", type=int, default=0, help="Upgrade N produk terbaru lama ke poster 9:16 + video MP4")
+    parser.add_argument("--add-slug", action="append", default=[], help="Tambahkan slug produk spesifik dari faniahijab.id ke katalog & feed")
     parser.add_argument("--use-raw", action="store_true", help="Gunakan raw.githubusercontent.com untuk media")
     args = parser.parse_args()
 
@@ -869,11 +950,61 @@ def main() -> int:
             added += 1
             print(f"  [ADD] {headline} | poster={size}B | video={vid_bytes}B")
 
+    if args.add_slug:
+        seen_set = set(seen_slugs)
+        for slug in args.add_slug:
+            if slug in seen_set:
+                print(f"  [SKIP] {slug}: sudah ada di katalog.")
+                continue
+            try:
+                bundle = fetch_product_bundle(slug, DEFAULT_WEB_BASE_URL)
+            except Exception as exc:
+                print(f"  [SKIP] {slug}: gagal baca ({exc})")
+                continue
+            if not bundle:
+                print(f"  [SKIP] {slug}: stok kosong / tanpa foto")
+                continue
+            seen_slugs.append(slug)
+            seen_set.add(slug)
+            item_id = slug_id(slug)
+            tiktok_url, link_type = resolve_tiktok_link(bundle.get("title", ""), slug, tiktok_config=tiktok_config)
+            headline, description = build_caption(bundle, tiktok_url, link_type)
+            colors_list = cs.extract_color_names(description)
+            size, vid_bytes = download_and_render_product(
+                photo_urls=bundle["photos"],
+                item_id=item_id,
+                title=headline,
+                price=str(bundle.get("price") or ""),
+                colors_list=colors_list,
+                max_photos=4,
+            )
+            if size <= 0:
+                continue
+            pub_time = (now_utc - timedelta(seconds=added)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            items.insert(0, {
+                "id": item_id,
+                "guid": f"humaira-web-{slug}",
+                "kind": "product",
+                "studio_rendered": True,
+                "title": headline,
+                "description": description,
+                "link": f"{site_base}/items/{item_id}.html",
+                "image_url": f"{media_base}/media/{item_id}.jpg",
+                "image_bytes": size,
+                "video_url": f"{media_base}/videos/{item_id}.mp4" if vid_bytes > 0 else "",
+                "video_bytes": vid_bytes,
+                "tiktok_url": tiktok_url,
+                "tiktok_link_type": link_type,
+                "published_at": pub_time,
+            })
+            added += 1
+            print(f"  [ADD SLUG] {headline} | poster={size}B | video={vid_bytes}B")
+
     items.sort(key=lambda x: x["published_at"], reverse=True)
     items = items[:MAX_FEED_ITEMS]
     seen_slugs = seen_slugs[-500:]
 
-    if added > 0 or tip_added or upgraded_count > 0 or refreshed_count > 0 or not FEED_FILE.exists():
+    if added > 0 or tip_added or upgraded_count > 0 or refreshed_count > 0 or not FEED_FILE.exists() or not CATALOG_FILE.exists():
         cleanup_old_assets(items)
         for it in items:
             it["link"] = f"{site_base}/items/{it['id']}.html"
@@ -883,6 +1014,7 @@ def main() -> int:
             write_item_html(it, site_base)
         write_index_html(items, site_base)
         write_rss_xml(items, site_base)
+        write_catalog_json(items, tiktok_config)
 
         if added > 0:
             today_wib = now_utc.astimezone(WIB).strftime("%Y-%m-%d")
