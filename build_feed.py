@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
 """
-Generator RSS 2.0 + MRSS publik khusus TikTok untuk Humaira Store (Publer Professional).
+Generator RSS 2.0 + MRSS + Studio Konten (Poster 9:16, Tips 4:5, Video MP4)
+khusus TikTok untuk Humaira Store (Publer Professional).
 
 Sumber publik saja (TANPA token/secret/webhook):
 - https://www.faniahijab.id/ (harga asli & stok live, skip stok 0)
+- Bank kartu tips edukasi internal (TIPS_LIBRARY) untuk menaikkan save & kunjungan profil
 
 Affiliate khusus TikTok (TANPA link Shopee):
-- Membaca tiktok_affiliate_links.json:
+- tiktok_affiliate_links.json:
   * "products": pencocokan kata kunci nama produk -> link produk Affiliate TikTok Shop
-  * "default_showcase_url": link Showcase TikTok HUMAIRA STORE06 (dipakai jika produk spesifik belum diisi)
-
-Output:
-- feed.xml          -> URL RSS 2.0 untuk Publer (dengan <enclosure>, <media:content>, <media:thumbnail>)
-- media/*.jpg       -> Gambar kolase produk uncropped (maks 4 foto -> 1 gambar)
-- items/*.html      -> Kartu produk Open Graph (og:image, og:title, tombol TikTok Shop jika tersedia)
-- feed_state.json   -> Riwayat item agar tidak duplikat (maks 25 item terbaru)
+  * "default_showcase_url": link Showcase TikTok HUMAIRA STORE06
 """
 
 import argparse
@@ -23,6 +19,8 @@ import io
 import json
 import os
 import re
+import shutil
+import tempfile
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
@@ -31,6 +29,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageOps
 
+import content_studio as cs
 from web_scraper import (
     DEFAULT_WEB_BASE_URL,
     fetch_latest_product_slugs,
@@ -39,6 +38,7 @@ from web_scraper import (
 
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
 WIB = timezone(timedelta(hours=7))
+WITA = timezone(timedelta(hours=8))
 
 REPO_OWNER = os.environ.get("REPO_OWNER", "cecepenampung-lang")
 REPO_NAME = os.environ.get("REPO_NAME", "humaira-feed")
@@ -53,15 +53,21 @@ RAW_MEDIA_BASE_URL = os.environ.get(
 
 STORE_NAME = os.environ.get("STORE_NAME", "Humaira Store")
 TIKTOK_HANDLE = os.environ.get("TIKTOK_HANDLE", "HUMAIRA STORE06")
+TIKTOK_AT = os.environ.get("TIKTOK_AT", "@humairastore06")
 ADMIN_WA = os.environ.get("ADMIN_WA", "081342625488")
 MAX_FEED_ITEMS = int(os.environ.get("MAX_FEED_ITEMS", "25"))
+MAX_VIDEOS = int(os.environ.get("MAX_VIDEOS", "10"))
 INITIAL_SEED_COUNT = int(os.environ.get("INITIAL_SEED_COUNT", "5"))
 MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "1"))
 MAX_POSTS_PER_DAY = int(os.environ.get("MAX_POSTS_PER_DAY", "8"))
 ACTIVE_HOURS_WIB = os.environ.get("ACTIVE_HOURS_WIB", "7-22")
+STUDIO_POSTER_ENABLED = os.environ.get("STUDIO_POSTER_ENABLED", "true").lower() in ("1", "true", "yes", "on")
+STUDIO_VIDEO_ENABLED = os.environ.get("STUDIO_VIDEO_ENABLED", "true").lower() in ("1", "true", "yes", "on")
+DAILY_TIP_ENABLED = os.environ.get("DAILY_TIP_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 
 ROOT_DIR = Path(__file__).resolve().parent
 MEDIA_DIR = ROOT_DIR / "media"
+VIDEOS_DIR = ROOT_DIR / "videos"
 ITEMS_DIR = ROOT_DIR / "items"
 FEED_FILE = ROOT_DIR / "feed.xml"
 STATE_FILE = ROOT_DIR / "feed_state.json"
@@ -116,8 +122,12 @@ def format_headline_price(price: str) -> str:
     return re.sub(r"\brp\b", "Rp", price.strip().lower())
 
 
+def extract_price_from_title(title: str) -> str:
+    m = re.search(r"((?:mulai\s+)?Rp\s*[\d.,]+)", title or "", flags=re.IGNORECASE)
+    return format_headline_price(m.group(1)) if m else ""
+
+
 def load_tiktok_links(path: Path = TIKTOK_MAP_FILE) -> tuple[str, dict[str, str]]:
-    """Baca default_showcase_url dan mapping keyword -> URL Affiliate TikTok Shop."""
     if not path.exists():
         return "", {}
     try:
@@ -143,12 +153,6 @@ def resolve_tiktok_link(
     slug: str = "",
     tiktok_config: tuple[str, dict[str, str]] | None = None,
 ) -> tuple[str, str]:
-    """
-    Cocokkan link TikTok Affiliate sesuai isi produk:
-    1) Keyword terpanjang di "products" yang cocok dengan judul/slug -> (url, "product")
-    2) Jika belum ada -> (default_showcase_url, "showcase")
-    3) Jika kosong -> ("", "")
-    """
     default_url, products = tiktok_config if tiktok_config is not None else load_tiktok_links()
     haystack = re.sub(r"[^a-z0-9]+", " ", f"{title} {slug}".lower()).strip()
 
@@ -260,11 +264,9 @@ def build_caption(bundle: dict, tiktok_url: str, link_type: str) -> tuple[str, s
 
 
 def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[str, str]]) -> bool:
-    """
-    Bersihkan link Shopee & tautan Telegram dari item lama, lalu pasang link TikTok Affiliate
-    sesuai judul/slug produk dari tiktok_affiliate_links.json.
-    Mengembalikan True jika isi item berubah.
-    """
+    if item.get("kind") == "tip":
+        return False
+
     old_desc = str(item.get("description") or "")
     old_url = str(item.get("tiktok_url") or "")
     old_type = str(item.get("tiktok_link_type") or "")
@@ -274,7 +276,6 @@ def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[s
     cleaned: list[str] = []
     for p in paragraphs:
         pl = p.lower()
-        # Buang blok Shopee, blok TikTok lama (akan dipasang ulang), dan blok grup/wa link eksternal
         if "shopee" in pl:
             continue
         if pl.startswith(("🛒 link tiktok shop:", "🛒 cek showcase tiktok:")):
@@ -285,7 +286,6 @@ def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[s
             cleaned.append(TIKTOK_CTA_LINE)
             continue
         if pl.startswith("📲 wa admin:") or pl.startswith("📲 info & order wa admin:"):
-            # Simpan nomor WA saja agar rapi di caption TikTok
             continue
         cleaned.append(p)
 
@@ -311,7 +311,6 @@ def refresh_item_caption_for_tiktok(item: dict, tiktok_config: tuple[str, dict[s
 
 
 def create_collage(images_bytes: list[bytes], gap: int = 12) -> bytes:
-    """Gabungkan 1-4 foto tanpa terpotong (ImageOps.contain di atas kanvas terang)."""
     pil_images: list[Image.Image] = []
     for raw in images_bytes:
         try:
@@ -371,7 +370,67 @@ def create_collage(images_bytes: list[bytes], gap: int = 12) -> bytes:
     return out.getvalue()
 
 
-def download_collage(photo_urls: list[str], out_path: Path, max_photos: int = 4) -> int:
+def render_studio_assets(
+    raw_image_path: Path,
+    item_id: str,
+    title: str,
+    price: str,
+    colors_list: list[str],
+    out_img_path: Path,
+    out_video_path: Path,
+) -> tuple[int, int]:
+    """
+    Buat poster vertikal 9:16 + video promo MP4 (~8.6s) dari gambar kolase asli.
+    Mengembalikan (image_bytes, video_bytes).
+    """
+    colors_summary = " • ".join(colors_list[:4])
+    if STUDIO_POSTER_ENABLED:
+        cs.generate_product_poster(
+            product_image_path=raw_image_path,
+            title=title,
+            price=price,
+            colors_summary=colors_summary,
+            out_path=out_img_path,
+            store_name=STORE_NAME.upper(),
+            tiktok_handle=TIKTOK_AT,
+            admin_wa=ADMIN_WA,
+            cta_text="CEK KERANJANG KUNING / SHOWCASE",
+        )
+    else:
+        shutil.copy2(raw_image_path, out_img_path)
+
+    video_bytes = 0
+    if STUDIO_VIDEO_ENABLED and shutil.which("ffmpeg"):
+        try:
+            cs.generate_promo_video(
+                poster_path=out_img_path,
+                product_image_path=raw_image_path,
+                title=title,
+                price=price,
+                colors_list=colors_list,
+                out_mp4=out_video_path,
+                store_name=STORE_NAME.upper(),
+                tiktok_handle=TIKTOK_AT,
+                admin_wa=ADMIN_WA,
+                checkout_bullet="Checkout di keranjang kuning",
+                cta_button_text="FOLLOW & CEK SHOWCASE",
+            )
+            video_bytes = out_video_path.stat().st_size if out_video_path.exists() else 0
+        except Exception as exc:
+            print(f"  [VIDEO WARNING] Gagal render video {item_id}: {exc}")
+            out_video_path.unlink(missing_ok=True)
+            video_bytes = 0
+    return out_img_path.stat().st_size, video_bytes
+
+
+def download_and_render_product(
+    photo_urls: list[str],
+    item_id: str,
+    title: str,
+    price: str,
+    colors_list: list[str],
+    max_photos: int = 4,
+) -> tuple[int, int]:
     imgs: list[bytes] = []
     for url in photo_urls:
         if len(imgs) >= max_photos:
@@ -383,11 +442,22 @@ def download_collage(photo_urls: list[str], out_path: Path, max_photos: int = 4)
         except Exception:
             continue
     if not imgs:
-        return 0
+        return 0, 0
     jpeg = create_collage(imgs)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(jpeg)
-    return len(jpeg)
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        raw_path = Path(tmpdir) / f"{item_id}_raw.jpg"
+        raw_path.write_bytes(jpeg)
+        return render_studio_assets(
+            raw_image_path=raw_path,
+            item_id=item_id,
+            title=title,
+            price=price,
+            colors_list=colors_list,
+            out_img_path=MEDIA_DIR / f"{item_id}.jpg",
+            out_video_path=VIDEOS_DIR / f"{item_id}.mp4",
+        )
 
 
 def slug_id(raw: str) -> str:
@@ -401,12 +471,21 @@ def write_item_html(item: dict, site_base: str) -> None:
     img_url = html.escape(item["image_url"])
     page_url = html.escape(item["link"])
     tiktok_url = html.escape(item.get("tiktok_url") or "")
+    video_url = html.escape(item.get("video_url") or "")
     link_type = item.get("tiktok_link_type") or ""
     body_text = html.escape(item["description"]).replace("\n", "<br>\n")
     btn_label = "🛒 Buka Produk di TikTok Shop" if link_type == "product" else "🛒 Cek Showcase TikTok"
     tiktok_btn = (
         f'<p><a class="btn" href="{tiktok_url}" rel="nofollow sponsored">{btn_label}</a></p>'
         if tiktok_url
+        else ""
+    )
+    video_block = (
+        f'<div class="vid-wrap">'
+        f'<video controls playsinline preload="metadata" poster="{img_url}" src="{video_url}"></video>'
+        f'<p><a class="btn-dl" href="{video_url}" download>⬇️ Unduh Video Promo MP4</a></p>'
+        f'</div>'
+        if video_url
         else ""
     )
     doc = f"""<!doctype html>
@@ -426,11 +505,13 @@ def write_item_html(item: dict, site_base: str) -> None:
   <meta name="twitter:description" content="{desc_short}">
   <meta name="twitter:image" content="{img_url}">
   <style>
-    body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:640px;margin:24px auto;padding:0 16px;color:#222;background:#fafafa}}
-    .card{{background:#fff;border-radius:16px;padding:18px;box-shadow:0 2px 10px rgba(0,0,0,.06)}}
-    img{{width:100%;border-radius:12px;display:block;margin-bottom:14px}}
-    .btn{{display:inline-block;background:#111;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:600;border-left:4px solid #fe2c55}}
-    .back{{color:#666;font-size:14px}}
+    body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:640px;margin:24px auto;padding:0 16px;color:#3b2427;background:#fff9f5}}
+    .card{{background:#fff;border-radius:18px;padding:18px;box-shadow:0 4px 16px rgba(59,36,39,.08)}}
+    img,video{{width:100%;border-radius:14px;display:block;margin-bottom:14px;background:#f7e9e6}}
+    .btn{{display:inline-block;background:#111;color:#fff;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:600;border-left:4px solid #fe2c55}}
+    .btn-dl{{display:inline-block;background:#b55b6e;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px}}
+    .vid-wrap{{margin:14px 0}}
+    .back{{color:#76565a;font-size:14px}}
   </style>
 </head>
 <body>
@@ -438,8 +519,9 @@ def write_item_html(item: dict, site_base: str) -> None:
     <img src="{img_url}" alt="{title_esc}">
     <h1>{title_esc}</h1>
     {tiktok_btn}
+    {video_block}
     <p>{body_text}</p>
-    <p class="back"><a href="{html.escape(site_base)}/feed.xml">RSS Feed {html.escape(STORE_NAME)}</a></p>
+    <p class="back"><a href="{html.escape(site_base)}/">← Kembali ke Katalog</a> · <a href="{html.escape(site_base)}/feed.xml">RSS Feed</a></p>
   </div>
 </body>
 </html>
@@ -449,9 +531,16 @@ def write_item_html(item: dict, site_base: str) -> None:
 
 def write_index_html(items: list[dict], site_base: str) -> None:
     cards = []
-    for it in items[:12]:
+    for it in items[:16]:
+        badges = []
+        if it.get("kind") == "tip":
+            badges.append('<span class="badge tip">💡 Tips</span>')
+        if it.get("video_url"):
+            badges.append('<span class="badge vid">🎥 Video</span>')
+        badge_html = f'<div class="badges">{"".join(badges)}</div>' if badges else ""
         cards.append(
             f'<a class="card" href="{html.escape(it["link"])}">'
+            f'{badge_html}'
             f'<img src="{html.escape(it["image_url"])}" alt="{html.escape(it["title"])}">'
             f'<h3>{html.escape(it["title"])}</h3></a>'
         )
@@ -460,19 +549,23 @@ def write_index_html(items: list[dict], site_base: str) -> None:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Katalog TikTok & RSS Feed — {html.escape(STORE_NAME)}</title>
+  <title>Katalog & Studio Konten — {html.escape(STORE_NAME)}</title>
   <link rel="alternate" type="application/rss+xml" title="{html.escape(STORE_NAME)} TikTok Catalog Feed" href="{html.escape(site_base)}/feed.xml">
   <style>
-    body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;background:#fafafa;color:#222}}
-    .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}}
-    .card{{background:#fff;border-radius:14px;overflow:hidden;text-decoration:none;color:inherit;box-shadow:0 2px 8px rgba(0,0,0,.05)}}
-    .card img{{width:100%;aspect-ratio:1/1;object-fit:cover;display:block}}
-    .card h3{{font-size:14px;padding:10px;margin:0}}
-    code{{background:#eee;padding:2px 6px;border-radius:6px}}
+    body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;background:#fff9f5;color:#3b2427}}
+    .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}}
+    .card{{position:relative;background:#fff;border-radius:16px;overflow:hidden;text-decoration:none;color:inherit;box-shadow:0 3px 12px rgba(59,36,39,.07)}}
+    .card img{{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#f7e9e6}}
+    .card h3{{font-size:13px;line-height:1.4;padding:10px 12px;margin:0}}
+    .badges{{position:absolute;top:10px;left:10px;display:flex;gap:6px}}
+    .badge{{font-size:11px;font-weight:700;padding:4px 8px;border-radius:999px;color:#fff;background:rgba(59,36,39,.82)}}
+    .badge.vid{{background:#b55b6e}}
+    .badge.tip{{background:#6e5b8c}}
+    code{{background:#f3dce1;padding:3px 7px;border-radius:6px;font-size:12px}}
   </style>
 </head>
 <body>
-  <h1>{html.escape(STORE_NAME)} — TikTok Catalog RSS Feed</h1>
+  <h1>{html.escape(STORE_NAME)} — Studio Konten & RSS TikTok</h1>
   <p>RSS URL: <code>{html.escape(site_base)}/feed.xml</code></p>
   <div class="grid">{''.join(cards)}</div>
 </body>
@@ -487,7 +580,7 @@ def write_rss_xml(items: list[dict], site_base: str) -> None:
     ET.SubElement(channel, "title").text = f"{STORE_NAME} — Katalog TikTok"
     ET.SubElement(channel, "link").text = site_base + "/"
     ET.SubElement(channel, "description").text = (
-        f"Feed katalog produk terbaru {STORE_NAME} khusus TikTok lengkap dengan gambar kolase & link TikTok Affiliate."
+        f"Feed katalog & konten original {STORE_NAME} khusus TikTok (poster 9:16, video promo MP4, kartu tips & link TikTok Affiliate)."
     )
     ET.SubElement(channel, "language").text = "id"
     ET.SubElement(channel, "lastBuildDate").text = format_datetime(datetime.now(timezone.utc))
@@ -518,6 +611,12 @@ def write_rss_xml(items: list[dict], site_base: str) -> None:
         mc.set("url", it["image_url"])
         mc.set("medium", "image")
         mc.set("type", "image/jpeg")
+
+        if it.get("video_url"):
+            mv = ET.SubElement(entry, "{http://search.yahoo.com/mrss/}content")
+            mv.set("url", it["video_url"])
+            mv.set("medium", "video")
+            mv.set("type", "video/mp4")
 
         mt = ET.SubElement(entry, "{http://search.yahoo.com/mrss/}thumbnail")
         mt.set("url", it["image_url"])
@@ -553,11 +652,11 @@ def in_active_window(state: dict, now_utc: datetime, force: bool) -> bool:
 
 def load_state() -> dict:
     if not STATE_FILE.exists():
-        return {"seen_web_slugs": [], "items": [], "daily_date": "", "daily_count": 0}
+        return {"seen_web_slugs": [], "items": [], "daily_date": "", "daily_count": 0, "last_tip_date": ""}
     try:
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
-        return {"seen_web_slugs": [], "items": [], "daily_date": "", "daily_count": 0}
+        return {"seen_web_slugs": [], "items": [], "daily_date": "", "daily_count": 0, "last_tip_date": ""}
 
 
 def cleanup_old_assets(items: list[dict]) -> None:
@@ -570,13 +669,88 @@ def cleanup_old_assets(items: list[dict]) -> None:
         for p in ITEMS_DIR.glob("*.html"):
             if p.stem not in keep_ids:
                 p.unlink(missing_ok=True)
+    # Simpan hanya MAX_VIDEOS video terbaru agar repo tetap ringan
+    video_ids_keep = [it["id"] for it in items if it.get("video_url")][:MAX_VIDEOS]
+    video_keep_set = set(video_ids_keep)
+    for it in items:
+        if it.get("video_url") and it["id"] not in video_keep_set:
+            it["video_url"] = ""
+            it["video_bytes"] = 0
+    if VIDEOS_DIR.exists():
+        for p in VIDEOS_DIR.glob("*.mp4"):
+            if p.stem not in video_keep_set:
+                p.unlink(missing_ok=True)
+
+
+def maybe_add_daily_tip(
+    state: dict,
+    items: list[dict],
+    now_utc: datetime,
+    site_base: str,
+    media_base: str,
+    tiktok_config: tuple[str, dict[str, str]],
+) -> bool:
+    """Buat 1 kartu edukasi/tips (4:5) per hari (WITA) untuk mendongkrak save & visitor."""
+    if not DAILY_TIP_ENABLED or not cs.TIPS_LIBRARY:
+        return False
+    today_wita = now_utc.astimezone(WITA).strftime("%Y-%m-%d")
+    if str(state.get("last_tip_date") or "") == today_wita:
+        return False
+
+    day_num = now_utc.astimezone(WITA).timetuple().tm_yday
+    tip_data = cs.TIPS_LIBRARY[day_num % len(cs.TIPS_LIBRARY)]
+    item_id = f"tips-{today_wita}-{tip_data['slug']}"[:60]
+    out_img = MEDIA_DIR / f"{item_id}.jpg"
+    cs.generate_tip_card(
+        category_tag=tip_data["tag"],
+        headline=tip_data["headline"],
+        tips=tip_data["tips"],
+        out_path=out_img,
+        store_name=STORE_NAME.upper(),
+    )
+    img_bytes = out_img.stat().st_size
+    tiktok_url, link_type = resolve_tiktok_link(tip_data["headline"], item_id, tiktok_config=tiktok_config)
+    bullet_text = "\n".join(f"{i}. {h} — {d}" for i, (h, d) in enumerate(tip_data["tips"], start=1))
+    sections = [
+        f"💡 {tip_data['headline']}",
+        bullet_text,
+        "Simpan & bagikan postingan ini biar nggak lupa! Cek koleksi ready di Showcase profil ya.",
+        f"#TipsMuslimah #TipsFashion #{re.sub(r'[^A-Za-z0-9]+', '', STORE_NAME)}",
+    ]
+    tb = format_tiktok_section(tiktok_url, link_type)
+    if tb:
+        sections.append(tb)
+    if ADMIN_WA.strip():
+        sections.append(f"📲 Tanya stok / konsul warna WA Admin: {ADMIN_WA.strip()}")
+
+    item = {
+        "id": item_id,
+        "guid": f"humaira-tip-{today_wita}",
+        "kind": "tip",
+        "studio_rendered": True,
+        "title": f"💡 {tip_data['headline']}",
+        "description": "\n\n".join(sections),
+        "link": f"{site_base}/items/{item_id}.html",
+        "image_url": f"{media_base}/media/{item_id}.jpg",
+        "image_bytes": img_bytes,
+        "video_url": "",
+        "video_bytes": 0,
+        "tiktok_url": tiktok_url,
+        "tiktok_link_type": link_type,
+        "published_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    items.insert(0, item)
+    state["last_tip_date"] = today_wita
+    print(f"  [TIP] Membuat kartu edukasi harian: {tip_data['headline']} ({img_bytes} bytes)")
+    return True
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true", help="Lewati batas jam aktif/kuota harian")
-    parser.add_argument("--refresh-only", action="store_true", help="Perbarui caption & link TikTok pada item yang sudah ada tanpa scrape baru")
-    parser.add_argument("--use-raw", action="store_true", help="Gunakan raw.githubusercontent.com untuk gambar")
+    parser.add_argument("--refresh-only", action="store_true", help="Perbarui caption & HTML tanpa scrape baru")
+    parser.add_argument("--upgrade-existing", type=int, default=0, help="Upgrade N produk terbaru lama ke poster 9:16 + video MP4")
+    parser.add_argument("--use-raw", action="store_true", help="Gunakan raw.githubusercontent.com untuk media")
     args = parser.parse_args()
 
     site_base = DEFAULT_SITE_BASE_URL
@@ -589,13 +763,49 @@ def main() -> int:
     now_utc = datetime.now(timezone.utc)
     is_initial = not items
 
-    # Selalu sinkronkan item lama saat tiktok_affiliate_links.json berubah atau masih ada link Shopee
     refreshed_count = 0
     for it in items:
         if refresh_item_caption_for_tiktok(it, tiktok_config):
             refreshed_count += 1
     if refreshed_count:
-        print(f"[TIKTOK] Memperbarui {refreshed_count} item sesuai tiktok_affiliate_links.json (bebas Shopee).")
+        print(f"[TIKTOK] Memperbarui {refreshed_count} item sesuai tiktok_affiliate_links.json.")
+
+    # Upgrade beberapa item lama (belum studio_rendered) menjadi Poster 9:16 + Video MP4
+    upgraded_count = 0
+    if args.upgrade_existing > 0:
+        for it in items:
+            if upgraded_count >= args.upgrade_existing:
+                break
+            if it.get("kind") == "tip" or it.get("studio_rendered"):
+                continue
+            existing_img = MEDIA_DIR / f"{it['id']}.jpg"
+            if not existing_img.exists():
+                continue
+            price = extract_price_from_title(it.get("title", ""))
+            colors = cs.extract_color_names(it.get("description", ""))
+            with tempfile.TemporaryDirectory() as tmpdir:
+                raw_copy = Path(tmpdir) / "raw.jpg"
+                shutil.copy2(existing_img, raw_copy)
+                img_bytes, vid_bytes = render_studio_assets(
+                    raw_image_path=raw_copy,
+                    item_id=it["id"],
+                    title=it.get("title", ""),
+                    price=price,
+                    colors_list=colors,
+                    out_img_path=existing_img,
+                    out_video_path=VIDEOS_DIR / f"{it['id']}.mp4",
+                )
+            it["image_bytes"] = img_bytes
+            it["studio_rendered"] = True
+            if vid_bytes > 0:
+                it["video_url"] = f"{media_base}/videos/{it['id']}.mp4"
+                it["video_bytes"] = vid_bytes
+            upgraded_count += 1
+            print(f"  [STUDIO UPGRADE] {it['title']} | poster={img_bytes}B | video={vid_bytes}B")
+
+    tip_added = False
+    if not args.refresh_only and (is_initial or in_active_window(state, now_utc, args.force) or args.upgrade_existing > 0):
+        tip_added = maybe_add_daily_tip(state, items, now_utc, site_base, media_base, tiktok_config)
 
     added = 0
     if not args.refresh_only and (is_initial or in_active_window(state, now_utc, args.force)):
@@ -623,46 +833,54 @@ def main() -> int:
                 continue
 
             item_id = slug_id(slug)
-            img_path = MEDIA_DIR / f"{item_id}.jpg"
-            size = download_collage(bundle["photos"], img_path, max_photos=4)
+            tiktok_url, link_type = resolve_tiktok_link(bundle.get("title", ""), slug, tiktok_config=tiktok_config)
+            headline, description = build_caption(bundle, tiktok_url, link_type)
+            colors_list = cs.extract_color_names(description)
+            size, vid_bytes = download_and_render_product(
+                photo_urls=bundle["photos"],
+                item_id=item_id,
+                title=headline,
+                price=str(bundle.get("price") or ""),
+                colors_list=colors_list,
+                max_photos=4,
+            )
             if size <= 0:
                 print(f"  [SKIP] {slug}: gagal unduh foto")
                 continue
 
-            tiktok_url, link_type = resolve_tiktok_link(
-                bundle.get("title", ""),
-                slug,
-                tiktok_config=tiktok_config,
-            )
-            headline, description = build_caption(bundle, tiktok_url, link_type)
-            pub_time = (now_utc - timedelta(seconds=added)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            pub_time = (now_utc - timedelta(seconds=added + (1 if tip_added else 0))).strftime("%Y-%m-%dT%H:%M:%SZ")
             item = {
                 "id": item_id,
                 "guid": f"humaira-web-{slug}",
+                "kind": "product",
+                "studio_rendered": True,
                 "title": headline,
                 "description": description,
                 "link": f"{site_base}/items/{item_id}.html",
                 "image_url": f"{media_base}/media/{item_id}.jpg",
                 "image_bytes": size,
+                "video_url": f"{media_base}/videos/{item_id}.mp4" if vid_bytes > 0 else "",
+                "video_bytes": vid_bytes,
                 "tiktok_url": tiktok_url,
                 "tiktok_link_type": link_type,
                 "published_at": pub_time,
             }
             items.insert(0, item)
             added += 1
-            tag = link_type or "no-link"
-            print(f"  [ADD] {headline} | tiktok={tag} | kolase={size} bytes")
+            print(f"  [ADD] {headline} | poster={size}B | video={vid_bytes}B")
 
     items.sort(key=lambda x: x["published_at"], reverse=True)
     items = items[:MAX_FEED_ITEMS]
     seen_slugs = seen_slugs[-500:]
 
-    if added > 0 or refreshed_count > 0 or not FEED_FILE.exists():
+    if added > 0 or tip_added or upgraded_count > 0 or refreshed_count > 0 or not FEED_FILE.exists():
+        cleanup_old_assets(items)
         for it in items:
             it["link"] = f"{site_base}/items/{it['id']}.html"
             it["image_url"] = f"{media_base}/media/{it['id']}.jpg"
+            if it.get("video_url"):
+                it["video_url"] = f"{media_base}/videos/{it['id']}.mp4"
             write_item_html(it, site_base)
-        cleanup_old_assets(items)
         write_index_html(items, site_base)
         write_rss_xml(items, site_base)
 
@@ -681,7 +899,10 @@ def main() -> int:
         state["items"] = items
         state["updated_at"] = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
         STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        print(f"[OK] Feed diperbarui: +{added} item baru, {refreshed_count} item disinkronkan (total {len(items)} item).")
+        print(
+            f"[OK] Feed diperbarui: +{added} produk, +{int(tip_added)} tips, "
+            f"{upgraded_count} upgrade studio, {refreshed_count} sinkron (total {len(items)} item)."
+        )
     else:
         print("[OK] Belum ada produk baru.")
     return 0
