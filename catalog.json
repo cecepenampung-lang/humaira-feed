@@ -4,9 +4,30 @@
   "shopee_affiliate_id": "11071210030",
   "admin_wa": "081342625488",
   "tiktok_showcase_url": "",
-  "total_products": 18,
-  "updated_at": "2026-12-25T06:56:12Z",
+  "total_products": 19,
+  "updated_at": "2026-12-25T08:02:08Z",
   "products": [
+    {
+      "id": "naira-mukena-by-naymahijab-ypvwa",
+      "title": "NAIRA MUKENA BY NAYMAHIJAB",
+      "headline": "NAIRA MUKENA BY NAYMAHIJAB — Rp 160.000 💗",
+      "keywords": "naira mukena by naymahijab",
+      "price": "Rp 160.000",
+      "colors": [
+        "Matcha",
+        "Denim",
+        "Purple",
+        "Pink Rose"
+      ],
+      "stock_summary": "Matcha: 87 pcs, Denim: 86 pcs, Purple: 89 pcs, Pink Rose: 87 pcs",
+      "image_url": "https://cecepenampung-lang.github.io/humaira-feed/media/naira-mukena-by-naymahijab-ypvwa.jpg",
+      "video_url": "https://cecepenampung-lang.github.io/humaira-feed/videos/naira-mukena-by-naymahijab-ypvwa.mp4",
+      "page_url": "https://cecepenampung-lang.github.io/humaira-feed/items/naira-mukena-by-naymahijab-ypvwa.html",
+      "shopee_url": "https://s.shopee.co.id/an_redir?origin_link=https%3A%2F%2Fshopee.co.id%2Fsearch%3Fkeyword%3Dnaira%2520mukena%2520naymahijab&affiliate_id=11071210030&sub_id=humairastore-cs-naira_mukena_naymahijab",
+      "tiktok_url": "",
+      "caption": "NAIRA MUKENA BY NAYMAHIJAB — Rp 160.000 💗\nWarna/stok: Matcha: 87 pcs, Denim: 86 pcs, Purple: 89 pcs, Pink Rose: 87 pcs\n🛍️ Cek di Shopee: https://s.shopee.co.id/an_redir?origin_link=https%3A%2F%2Fshopee.co.id%2Fsearch%3Fkeyword%3Dnaira%2520mukena%2520naymahijab&affiliate_id=11071210030&sub_id=humairastore-cs-naira_mukena_naymahijab\n📲 WA Admin: 081342625488",
+      "published_at": "2026-12-25T08:02:00Z"
+    },
     {
       "id": "namora-mukena-by-naymahijab-fphwi",
       "title": "NAMORA MUKENA BY NAYMAHIJAB",
@@ -203,7 +224,7 @@
       ],
       "stock_summary": "Brown: 44 pcs, Maroon: 68 pcs, Ivory: 17 pcs, Lavender: 36 pcs, Mahogany: 39 pcs, Milo: 16 pcs, Beige: 98 pcs",
       "image_url": "https://cecepenampung-lang.github.io/humaira-feed/media/marwa-bergo-by-naymahijab-8swon.jpg",
-      "video_url": "https://cecepenampung-lang.github.io/humaira-feed/videos/marwa-bergo-by-naymahijab-8swon.mp4",
+      "video_url": "",
       "page_url": "https://cecepenampung-lang.github.io/humaira-feed/items/marwa-bergo-by-naymahijab-8swon.html",
       "shopee_url": "https://s.shopee.co.id/an_redir?origin_link=https%3A%2F%2Fshopee.co.id%2Fsearch%3Fkeyword%3Dmarwa%2520bergo%2520naymahijab&affiliate_id=11071210030&sub_id=humairastore-cs-marwa_bergo_naymahijab",
       "tiktok_url": "",
